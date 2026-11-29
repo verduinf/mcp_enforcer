@@ -227,7 +227,7 @@ def _collect_fresh_snapshot() -> dict[str, Any]:
             "nas": _sum_role("nas"),
             "usb": _sum_role("usb"),
             "local": _sum_role("local"),
-            "hotspots": sum(1 for i in items if i["status"] == "online" and i["percent_used"] >= 88.0),
+            "hotspots": sum(1 for i in items if i["status"] == "online" and i["percent_used"] > 90.0),
         },
         "items": items,
     }

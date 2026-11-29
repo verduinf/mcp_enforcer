@@ -279,8 +279,8 @@
     }
 
     function colorForPct(pct) {
-      if (pct >= 88) return { stroke: "#ef4444", badge: "crit", label: "CRITICAL" };
-      if (pct >= 75) return { stroke: "#f59e0b", badge: "warn", label: "WATCH" };
+      if (pct > 90) return { stroke: "#ef4444", badge: "crit", label: "CRITICAL" };
+      if (pct >= 80) return { stroke: "#f59e0b", badge: "warn", label: "WATCH" };
       return { stroke: "#22c55e", badge: "ok", label: "HEALTHY" };
     }
 
@@ -377,7 +377,7 @@
           <span class="val">${fmtSize(s.local.free_bytes)} free / ${fmtSize(s.local.total_bytes)}</span>
         </div>
         <div class="kpi">
-          <span class="label">Hotspots (≥88%)</span>
+          <span class="label">Hotspots (&gt;90%)</span>
           <span class="val" style="color:${s.hotspots > 0 ? 'var(--red)' : 'var(--green)'}">${s.hotspots}</span>
         </div>
       `;
