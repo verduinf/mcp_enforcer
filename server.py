@@ -145,8 +145,8 @@ KB_DB_PATH = os.path.join(RAG_ROOT, "data", "marvel_kb.db")
 VECTORS_PATH = os.path.join(RAG_ROOT, "data", "vectors.f16.npy")
 DC_KB_DB_PATH = os.path.join(DC_RAG_ROOT, "data", "dc_kb.db")
 DC_VECTORS_PATH = os.path.join(DC_RAG_ROOT, "data", "vectors.f16.npy")
-COMICS_DB_PATH = r"S:\Agile Comic Tracker\Data\comics.db"
-STAGING_ROOT = r"S:\Agile Comic Tracker"
+COMICS_DB_PATH = r"\\synology4\Media\Agile Comic Tracker\Data\comics.db"
+STAGING_ROOT = r"\\synology4\Media\Agile Comic Tracker"
 CLIO_SKILL_PATH = r"D:\Dev\act-tracker\.agents\skills\archival-curator-and-librarian\SKILL.md"
 
 _KB_PATHS: dict[str, dict[str, str]] = {
@@ -571,14 +571,34 @@ if __name__ == "__main__":
 
 
 @mcp.tool()
-def enforcer_terminal(command: str, timeout_seconds: int = 60) -> dict[str, Any]:
+def enforcer_terminal(command: str, timeout_seconds: int = 60, detached: bool = False) -> dict[str, Any]:
     """
     Execute a PowerShell command directly on Enforcer with local user/admin privileges.
-    Returns returncode, stdout, and stderr.
+    When `detached=True`, launches the process in the background and immediately returns its `pid`
+    (useful for long-running Robocopy jobs that would exceed HTTP/tool timeouts).
     """
+    cmd_args = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command]
     try:
+        if detached:
+            flags = (
+                getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+            proc = subprocess.Popen(
+                cmd_args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+            return {
+                "command": command,
+                "detached": True,
+                "pid": proc.pid,
+            }
         proc = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+            cmd_args,
             capture_output=True,
             text=True,
             timeout=timeout_seconds,
@@ -586,6 +606,7 @@ def enforcer_terminal(command: str, timeout_seconds: int = 60) -> dict[str, Any]
         )
         return {
             "command": command,
+            "detached": False,
             "returncode": proc.returncode,
             "stdout": proc.stdout.strip(),
             "stderr": proc.stderr.strip(),
