@@ -310,7 +310,10 @@
     </div>
     <div class="kpis" id="kpi-strip"></div>
     <div class="controls">
-      <div class="timer-pill" id="countdown">Next: 05:00</div>
+      <label class="timer-pill" style="display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;" title="Disabled by default so Synology NAS & WD USB drives can hibernate">
+        <input type="checkbox" id="auto-refresh-toggle" style="accent-color:var(--accent);cursor:pointer;" />
+        <span id="countdown">Manual</span>
+      </label>
       <button class="refresh-btn" id="refresh-btn" onclick="loadStorage(true)">Refresh Now</button>
     </div>
   </header>
@@ -447,7 +450,11 @@
       const emptyCell = `<div class="cell-empty" style="grid-column: 5; grid-row: 3;"></div>`;
       document.getElementById("grid").innerHTML = cardsHtml + emptyCell;
 
+      const autoToggle = document.getElementById("auto-refresh-toggle");
       remainingSec = data.next_refresh_seconds ?? REFRESH_SECONDS;
+      if (!autoToggle || !autoToggle.checked) {
+        document.getElementById("countdown").textContent = "Manual";
+      }
     }
 
     async function loadStorage(force = false) {
@@ -468,6 +475,12 @@
 
     function startTicker() {
       if (timerId) clearInterval(timerId);
+      const autoToggle = document.getElementById("auto-refresh-toggle");
+      if (!autoToggle || !autoToggle.checked) {
+        document.getElementById("countdown").textContent = "Manual";
+        timerId = null;
+        return;
+      }
       timerId = setInterval(() => {
         remainingSec = Math.max(0, remainingSec - 1);
         const mm = String(Math.floor(remainingSec / 60)).padStart(2, "0");
@@ -478,6 +491,13 @@
         }
       }, 1000);
     }
+
+    document.getElementById("auto-refresh-toggle").addEventListener("change", (e) => {
+      if (e.target.checked) {
+        remainingSec = REFRESH_SECONDS;
+      }
+      startTicker();
+    });
 
     loadStorage(false);
     startTicker();

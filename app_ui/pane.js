@@ -13,7 +13,6 @@ const GROUPS = [
 ];
 
 const FULL_DASHBOARD_URL = "https://192.168.178.36:8765/storage";
-const REFRESH_MS = 300_000;
 
 let latestSnapshot = null;
 
@@ -156,5 +155,3 @@ const caps = app.getHostCapabilities();
 if (!caps?.openLinks) {
   document.getElementById("open-full-btn").style.display = "none";
 }
-
-setInterval(() => refreshStorage(true), REFRESH_MS);
