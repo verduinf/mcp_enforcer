@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -19,7 +20,10 @@
       --track: #1f2a3a;
     }
 
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       margin: 0;
       padding: 18px 22px;
@@ -47,6 +51,7 @@
       font-weight: 600;
       letter-spacing: 0.2px;
     }
+
     .brand .sub {
       font-size: 12px;
       color: var(--muted);
@@ -59,16 +64,19 @@
       gap: 18px;
       align-items: center;
     }
+
     .kpi {
       display: flex;
       flex-direction: column;
     }
+
     .kpi .label {
       font-size: 11px;
       color: var(--muted);
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
+
     .kpi .val {
       font-size: 15px;
       font-weight: 600;
@@ -80,6 +88,7 @@
       align-items: center;
       gap: 10px;
     }
+
     .timer-pill {
       font-size: 12px;
       color: var(--muted);
@@ -89,6 +98,7 @@
       border-radius: 8px;
       font-variant-numeric: tabular-nums;
     }
+
     button.refresh-btn {
       background: #1d4ed8;
       color: #fff;
@@ -99,8 +109,15 @@
       font-weight: 600;
       cursor: pointer;
     }
-    button.refresh-btn:hover { background: #2563eb; }
-    button.refresh-btn:disabled { opacity: 0.55; cursor: wait; }
+
+    button.refresh-btn:hover {
+      background: #2563eb;
+    }
+
+    button.refresh-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
 
     /* 5 columns x 3 rows grid */
     .grid {
@@ -111,8 +128,13 @@
     }
 
     @media (max-width: 1280px) {
-      .grid { grid-template-columns: repeat(2, minmax(220px, 1fr)); }
-      .cell-empty { display: none; }
+      .grid {
+        grid-template-columns: repeat(2, minmax(220px, 1fr));
+      }
+
+      .cell-empty {
+        display: none;
+      }
     }
 
     .card {
@@ -125,15 +147,18 @@
       justify-content: space-between;
       min-height: 182px;
     }
+
     .card.role-usb {
       background: var(--panel-sub);
       min-height: 158px;
       padding: 10px 13px;
     }
+
     .card.offline {
       border-color: rgba(239, 68, 68, 0.45);
       opacity: 0.85;
     }
+
     .cell-empty {
       border: 1px dashed rgba(36, 49, 68, 0.45);
       border-radius: 12px;
@@ -147,18 +172,24 @@
       align-items: flex-start;
       gap: 8px;
     }
+
     .title {
       font-size: 14px;
       font-weight: 700;
       color: var(--text);
       word-break: break-word;
     }
-    .role-usb .title { font-size: 13px; }
+
+    .role-usb .title {
+      font-size: 13px;
+    }
+
     .alias {
       font-size: 11px;
       color: var(--blue);
       margin-top: 2px;
     }
+
     .subtitle {
       font-size: 11px;
       color: var(--muted);
@@ -174,10 +205,26 @@
       letter-spacing: 0.4px;
       white-space: nowrap;
     }
-    .badge.ok { background: rgba(34, 197, 94, 0.14); color: var(--green); }
-    .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--amber); }
-    .badge.crit { background: rgba(239, 68, 68, 0.18); color: var(--red); }
-    .badge.off { background: rgba(139, 155, 180, 0.15); color: var(--muted); }
+
+    .badge.ok {
+      background: rgba(34, 197, 94, 0.14);
+      color: var(--green);
+    }
+
+    .badge.warn {
+      background: rgba(245, 158, 11, 0.16);
+      color: var(--amber);
+    }
+
+    .badge.crit {
+      background: rgba(239, 68, 68, 0.18);
+      color: var(--red);
+    }
+
+    .badge.off {
+      background: rgba(139, 155, 180, 0.15);
+      color: var(--muted);
+    }
 
     .gauge-wrap {
       display: flex;
@@ -185,15 +232,18 @@
       gap: 12px;
       margin: 10px 0 8px;
     }
+
     .gauge-svg {
       width: 92px;
       height: 54px;
       flex-shrink: 0;
     }
+
     .role-usb .gauge-svg {
       width: 82px;
       height: 48px;
     }
+
     .gauge-pct {
       font-size: 15px;
       font-weight: 700;
@@ -209,21 +259,30 @@
       font-variant-numeric: tabular-nums;
       min-width: 0;
     }
+
     .stats .free-line {
       font-size: 13px;
       font-weight: 700;
       color: var(--text);
     }
+
     .stats .used-line {
       color: var(--muted);
       font-size: 11px;
     }
+
     .stats .delta-line {
       font-size: 11px;
       color: var(--muted);
     }
-    .delta-up { color: var(--amber); }
-    .delta-down { color: var(--green); }
+
+    .delta-up {
+      color: var(--amber);
+    }
+
+    .delta-down {
+      color: var(--green);
+    }
 
     .card-foot {
       font-size: 10px;
@@ -234,6 +293,7 @@
       justify-content: space-between;
       gap: 6px;
     }
+
     .err-msg {
       color: var(--red);
       font-size: 11px;
@@ -241,6 +301,7 @@
     }
   </style>
 </head>
+
 <body>
   <header class="topbar">
     <div class="brand">
@@ -422,4 +483,5 @@
     startTicker();
   </script>
 </body>
+
 </html>

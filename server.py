@@ -32,18 +32,19 @@ from mcp.server.transport_security import TransportSecuritySettings
 MCP_ROOT = r"D:\Dev\mcp_enforcer" if os.path.exists(r"D:\Dev\mcp_enforcer") else r"C:\Dev\mcp_enforcer"
 ACT_ROOT = r"D:\Dev\act-tracker" if os.path.exists(r"D:\Dev\act-tracker") else r"C:\Dev\act-tracker"
 RAG_ROOT = r"D:\Dev\marvel_rag" if os.path.exists(r"D:\Dev\marvel_rag") else r"C:\Dev\marvel_rag"
+DC_RAG_ROOT = r"D:\Dev\dc_rag" if os.path.exists(r"D:\Dev\dc_rag") else r"C:\Dev\dc_rag"
 LOG_DIR = r"D:\Share\mcp_enforcer_logs" if os.path.exists(r"D:\Share") else os.path.join(MCP_ROOT, "logs")
 MAX_LOG_BYTES = 5 * 1024  # 5 KB per file
 MAX_LOG_FILES = 100       # Max 100 rolling timestamped files kept
 
-for p in (MCP_ROOT, ACT_ROOT, RAG_ROOT):
+for p in (MCP_ROOT, ACT_ROOT, RAG_ROOT, DC_RAG_ROOT):
     if p not in sys.path and os.path.exists(p):
         sys.path.insert(0, p)
 
-# Dynamically unify 'src' namespace package so both act-tracker and marvel_rag resolve cleanly
+# Dynamically unify 'src' namespace package so act-tracker, marvel_rag, and dc_rag resolve cleanly
 try:
     import src  # type: ignore
-    for _root in (ACT_ROOT, RAG_ROOT):
+    for _root in (ACT_ROOT, RAG_ROOT, DC_RAG_ROOT):
         _src_dir = os.path.join(_root, "src")
         if os.path.exists(_src_dir) and hasattr(src, "__path__") and _src_dir not in src.__path__:
             src.__path__.append(_src_dir)
@@ -140,28 +141,39 @@ for _env_path in (os.path.join(ACT_ROOT, ".env"), os.path.join(MCP_ROOT, ".env")
                     _k, _v = _line.split("=", 1)
                     os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
 
-KB_DB_PATH = r"D:\Dev\marvel_rag\data\marvel_kb.db"
-VECTORS_PATH = r"D:\Dev\marvel_rag\data\vectors.f16.npy"
+KB_DB_PATH = os.path.join(RAG_ROOT, "data", "marvel_kb.db")
+VECTORS_PATH = os.path.join(RAG_ROOT, "data", "vectors.f16.npy")
+DC_KB_DB_PATH = os.path.join(DC_RAG_ROOT, "data", "dc_kb.db")
+DC_VECTORS_PATH = os.path.join(DC_RAG_ROOT, "data", "vectors.f16.npy")
 COMICS_DB_PATH = r"S:\Agile Comic Tracker\Data\comics.db"
 STAGING_ROOT = r"S:\Agile Comic Tracker"
 CLIO_SKILL_PATH = r"D:\Dev\act-tracker\.agents\skills\archival-curator-and-librarian\SKILL.md"
+
+_KB_PATHS: dict[str, dict[str, str]] = {
+    "marvel": {"db": KB_DB_PATH, "vectors": VECTORS_PATH},
+    "dc": {"db": DC_KB_DB_PATH, "vectors": DC_VECTORS_PATH},
+}
 
 mcp = MCPServer(
     "Enforcer-Archival-MCP",
     instructions=(
         "Remote MCP bridge running on Enforcer (192.168.178.36) from D:\\Dev\\mcp_enforcer "
         "with Uvicorn hot-reload enabled. Provides instant read-only access to Enforcer's "
-        "local Marvel Knowledge Base (marvel_kb.db + vectors.f16.npy), comics.db, "
-        "S:\\Agile Comic Tracker archive TOC inspection, and `enforcer_git_sync`."
+        "local Marvel and DC Knowledge Bases (`marvel_kb.db` / `dc_kb.db` + `vectors.f16.npy`), "
+        "`comics.db`, S:\\Agile Comic Tracker archive TOC inspection, and `enforcer_git_sync`."
     ),
 )
 
-_KB_CACHE: dict[str, Any] = {
-    "loaded": False,
-    "volumes_by_title": {},
-    "reprints_by_title": {},
-    "rag_instance": None,
+_KB_CACHES: dict[str, dict[str, Any]] = {
+    pub: {
+        "loaded": False,
+        "volumes_by_title": {},
+        "reprints_by_title": {},
+        "rag_instance": None,
+    }
+    for pub in ("marvel", "dc")
 }
+_KB_CACHE = _KB_CACHES["marvel"]
 
 
 def _norm_title(s: str) -> str:
@@ -180,10 +192,20 @@ class VolumeStat:
     issue_count: int = 0
 
 
-def _ensure_kb_cache() -> None:
-    if _KB_CACHE["loaded"] or not os.path.exists(KB_DB_PATH):
-        return
-    conn = sqlite3.connect(f"file:{KB_DB_PATH}?mode=ro", uri=True)
+def _norm_publisher(publisher: str) -> str:
+    pub = (publisher or "marvel").strip().lower()
+    if pub not in _KB_PATHS:
+        raise ValueError(f"Unsupported publisher '{publisher}'. Expected 'marvel' or 'dc'.")
+    return pub
+
+
+def _ensure_kb_cache(publisher: str = "marvel") -> dict[str, Any]:
+    pub = _norm_publisher(publisher)
+    cache = _KB_CACHES[pub]
+    db_path = _KB_PATHS[pub]["db"]
+    if cache["loaded"] or not os.path.exists(db_path):
+        return cache
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
 
     # Pre-compute min_year, max_year, and issue_count per (series, volume) from issue_continuity
@@ -262,15 +284,17 @@ def _ensure_kb_cache() -> None:
                     vols_by_title.setdefault(variant, []).append(entry)
 
     conn.close()
-    _KB_CACHE["volumes_by_title"] = vols_by_title
-    _KB_CACHE["reprints_by_title"] = reprints_by_title
-    _KB_CACHE["loaded"] = True
+    cache["volumes_by_title"] = vols_by_title
+    cache["reprints_by_title"] = reprints_by_title
+    cache["loaded"] = True
+    return cache
 
 
 @mcp.tool()
 def enforcer_ping() -> dict[str, Any]:
     """Health check returning Enforcer host status, hot-reload watch paths, and mounted database availability."""
-    _ensure_kb_cache()
+    marvel_cache = _ensure_kb_cache("marvel")
+    dc_cache = _ensure_kb_cache("dc")
     return {
         "status": "online",
         "host": "Enforcer (192.168.178.36)",
@@ -280,21 +304,26 @@ def enforcer_ping() -> dict[str, Any]:
             MCP_ROOT,
             os.path.join(ACT_ROOT, "src"),
             os.path.join(RAG_ROOT, "src"),
+            os.path.join(DC_RAG_ROOT, "src"),
         ],
         "marvel_kb_exists": os.path.exists(KB_DB_PATH),
         "vectors_exists": os.path.exists(VECTORS_PATH),
+        "dc_kb_exists": os.path.exists(DC_KB_DB_PATH),
+        "dc_vectors_exists": os.path.exists(DC_VECTORS_PATH),
         "comics_db_exists": os.path.exists(COMICS_DB_PATH),
         "staging_root_exists": os.path.exists(STAGING_ROOT),
-        "cached_volume_keys": len(_KB_CACHE["volumes_by_title"]),
-        "cached_reprint_editions": len(_KB_CACHE["reprints_by_title"]),
+        "cached_volume_keys": len(marvel_cache["volumes_by_title"]),
+        "cached_reprint_editions": len(marvel_cache["reprints_by_title"]),
+        "dc_cached_volume_keys": len(dc_cache["volumes_by_title"]),
+        "dc_cached_reprint_editions": len(dc_cache["reprints_by_title"]),
     }
 
 
 @mcp.tool()
 def enforcer_git_sync(repo: str = "all") -> dict[str, Any]:
     """
-    Pull latest commits from `origin/main` on Enforcer (`mcp_enforcer`, `act-tracker`, `marvel_rag`, or `all`).
-    When `.py` files in `D:\\Dev\\mcp_enforcer`, `act-tracker/src/`, or `marvel_rag/src/` are updated,
+    Pull latest commits from `origin/main` on Enforcer (`mcp_enforcer`, `act-tracker`, `marvel_rag`, `dc_rag`, or `all`).
+    When `.py` files in `D:\\Dev\\mcp_enforcer`, `act-tracker/src/`, `marvel_rag/src/`, or `dc_rag/src/` are updated,
     Uvicorn's filewatcher automatically hot-reloads the MCP server within ~1 second!
     """
     targets = []
@@ -304,6 +333,8 @@ def enforcer_git_sync(repo: str = "all") -> dict[str, Any]:
         targets.append(("act-tracker", ACT_ROOT))
     if repo in ("all", "marvel_rag", "marvel-rag"):
         targets.append(("marvel_rag", RAG_ROOT))
+    if repo in ("all", "dc_rag", "dc-rag") and os.path.exists(os.path.join(DC_RAG_ROOT, ".git")):
+        targets.append(("dc_rag", DC_RAG_ROOT))
 
     results: dict[str, Any] = {}
     for name, path in targets:
@@ -759,28 +790,31 @@ _watchdog_thread.start()
 
 
 @mcp.tool()
-def marvel_resolve_volume(
+def kb_resolve_volume(
     series_title: str = "",
     title: str = "",
     year: int | None = None,
     issue_number: int | None = None,
     issue: int | None = None,
+    publisher: str = "marvel",
 ) -> dict[str, Any]:
     """
-    Resolve canonical Marvel volume (vN), publication year bounds, issue count,
-    and master archive (comics.db) continuity for a series title on Enforcer.
-    Accepts either `series_title` or `title` (and `issue_number` or `issue`).
+    Resolve canonical volume (vN), publication year bounds, issue count,
+    and master archive (`comics.db`) continuity for a Marvel or DC series title on Enforcer.
+    `publisher` must be `"marvel"` or `"dc"`. Accepts either `series_title` or `title`
+    (and `issue_number` or `issue`).
     """
-    _ensure_kb_cache()
+    pub = _norm_publisher(publisher)
+    cache = _ensure_kb_cache(pub)
     series_title = (series_title or title or "").strip()
     if issue_number is None and issue is not None:
         issue_number = issue
     norm = _norm_title(series_title)
     norm_no_the = _norm_title(re.sub(r"^the\s+", "", series_title, flags=re.I))
 
-    candidates = list(_KB_CACHE["volumes_by_title"].get(norm, []))
+    candidates = list(cache["volumes_by_title"].get(norm, []))
     if norm_no_the != norm:
-        for c in _KB_CACHE["volumes_by_title"].get(norm_no_the, []):
+        for c in cache["volumes_by_title"].get(norm_no_the, []):
             if c not in candidates:
                 candidates.append(c)
 
@@ -820,6 +854,7 @@ def marvel_resolve_volume(
             master_runs = [{"error": str(e)}]
 
     return {
+        "publisher": pub,
         "query_series": series_title,
         "query_year": year,
         "query_issue": issue_number,
@@ -830,22 +865,24 @@ def marvel_resolve_volume(
 
 
 @mcp.tool()
-def marvel_resolve_tpb(
+def kb_resolve_tpb(
     search_title: str = "",
     title: str = "",
     series_title: str = "",
     year: int | None = None,
+    publisher: str = "marvel",
 ) -> dict[str, Any]:
     """
-    Query `issue_continuity.reprint_of_json` (18,743 collected editions) in `marvel_kb.db`
+    Query `issue_continuity.reprint_of_json` in `marvel_kb.db` or `dc_kb.db`
     to find exact collected issues, contiguous vs. non-contiguous ranges, and parent volumes.
-    Accepts `search_title`, `title`, or `series_title`.
+    `publisher` must be `"marvel"` or `"dc"`. Accepts `search_title`, `title`, or `series_title`.
     """
-    _ensure_kb_cache()
+    pub = _norm_publisher(publisher)
+    cache = _ensure_kb_cache(pub)
     search_title = (search_title or title or series_title or "").strip()
     tokens = [t for t in _norm_title(search_title).split() if t not in {"tpb", "vol", "v", "the", "of", "and"}]
     matches = []
-    for k, rows in _KB_CACHE["reprints_by_title"].items():
+    for k, rows in cache["reprints_by_title"].items():
         if all(tok in k for tok in tokens):
             for r in rows:
                 ry_raw = r.get("year")
@@ -863,6 +900,7 @@ def marvel_resolve_tpb(
                     })
     matches.sort(key=lambda x: (int(x.get("release_year") or 0), x.get("title") or ""))
     return {
+        "publisher": pub,
         "query": search_title,
         "year": year,
         "match_count": len(matches),
@@ -871,13 +909,19 @@ def marvel_resolve_tpb(
 
 
 @mcp.tool()
-def marvel_hybrid_search(query: str, top_k: int = 5) -> dict[str, Any]:
-    """Run hybrid FTS5 lexical + BGE-small dense vector search against Enforcer's `marvel_kb.db`."""
-    from src.marvel_rag import MarvelRAG  # type: ignore
-
-    if _KB_CACHE["rag_instance"] is None:
-        _KB_CACHE["rag_instance"] = MarvelRAG(db_path=KB_DB_PATH, vectors_path=VECTORS_PATH)
-    rag: MarvelRAG = _KB_CACHE["rag_instance"]
+def kb_hybrid_search(query: str, top_k: int = 5, publisher: str = "marvel") -> dict[str, Any]:
+    """Run hybrid FTS5 lexical + BGE/nomic dense vector search against Enforcer's `marvel_kb.db` or `dc_kb.db`."""
+    pub = _norm_publisher(publisher)
+    cache = _KB_CACHES[pub]
+    paths = _KB_PATHS[pub]
+    if cache["rag_instance"] is None:
+        if pub == "dc":
+            from src.dc_rag import DCRAG  # type: ignore
+            cache["rag_instance"] = DCRAG(db_path=paths["db"], vectors_path=paths["vectors"])
+        else:
+            from src.marvel_rag import MarvelRAG  # type: ignore
+            cache["rag_instance"] = MarvelRAG(db_path=paths["db"], vectors_path=paths["vectors"])
+    rag = cache["rag_instance"]
     chunks = rag.retrieve(query=query, top_k=top_k)
     results = [
         {
@@ -893,7 +937,49 @@ def marvel_hybrid_search(query: str, top_k: int = 5) -> dict[str, Any]:
         }
         for c in chunks
     ]
-    return {"query": query, "results": results}
+    return {"publisher": pub, "query": query, "results": results}
+
+
+@mcp.tool()
+def marvel_resolve_volume(
+    series_title: str = "",
+    title: str = "",
+    year: int | None = None,
+    issue_number: int | None = None,
+    issue: int | None = None,
+) -> dict[str, Any]:
+    """Backwards-compatible Marvel wrapper around `kb_resolve_volume(publisher='marvel', ...)`."""
+    return kb_resolve_volume(
+        series_title=series_title,
+        title=title,
+        year=year,
+        issue_number=issue_number,
+        issue=issue,
+        publisher="marvel",
+    )
+
+
+@mcp.tool()
+def marvel_resolve_tpb(
+    search_title: str = "",
+    title: str = "",
+    series_title: str = "",
+    year: int | None = None,
+) -> dict[str, Any]:
+    """Backwards-compatible Marvel wrapper around `kb_resolve_tpb(publisher='marvel', ...)`."""
+    return kb_resolve_tpb(
+        search_title=search_title,
+        title=title,
+        series_title=series_title,
+        year=year,
+        publisher="marvel",
+    )
+
+
+@mcp.tool()
+def marvel_hybrid_search(query: str, top_k: int = 5) -> dict[str, Any]:
+    """Backwards-compatible Marvel wrapper around `kb_hybrid_search(publisher='marvel', ...)`."""
+    return kb_hybrid_search(query=query, top_k=top_k, publisher="marvel")
 
 
 @mcp.tool()
@@ -988,14 +1074,20 @@ def enforcer_list_staging(
 @mcp.tool()
 def enforcer_sql_query(database: str = "marvel_kb", sql_query: str = "SELECT * FROM volume_summaries LIMIT 10") -> dict[str, Any]:
     """
-    Execute a strictly READ-ONLY SQLite SELECT query on Enforcer's local `marvel_kb` (`marvel_kb.db`)
-    or `comics` (`comics.db`) database so Clio on Aether (running on Google AI Pro) can inspect any table directly.
+    Execute a strictly READ-ONLY SQLite SELECT query on Enforcer's local `marvel_kb` (`marvel_kb.db`),
+    `dc_kb` (`dc_kb.db`), or `comics` (`comics.db`) database.
     """
     q_strip = sql_query.strip()
     if not re.match(r"^(SELECT|WITH|PRAGMA)\b", q_strip, re.I):
         return {"error": "Only read-only SELECT / WITH / PRAGMA queries are permitted."}
 
-    db_target = KB_DB_PATH if database.lower() in ("marvel_kb", "kb", "marvel") else COMICS_DB_PATH
+    db_low = database.lower()
+    if db_low in ("marvel_kb", "kb", "marvel"):
+        db_target = KB_DB_PATH
+    elif db_low in ("dc_kb", "dc"):
+        db_target = DC_KB_DB_PATH
+    else:
+        db_target = COMICS_DB_PATH
     if not os.path.exists(db_target):
         return {"error": f"Database not found: {db_target}"}
 
@@ -1025,7 +1117,8 @@ def enforcer_batch_audit_files(
     `marvel_kb.db` volumes, `reprint_of_json` TPB contents, and `comics.db` master runs so
     Clio on Aether (running on your Google AI Pro subscription) can audit & propose renames directly!
     """
-    _ensure_kb_cache()
+    pub = "dc" if subfolder.strip().lower() == "dc" else "marvel"
+    _ensure_kb_cache(pub)
     from src.core.parser import parse_incoming_file  # type: ignore
     from src.core.rename_cleaner import scrub_release_groups  # type: ignore
 
@@ -1068,8 +1161,8 @@ def enforcer_batch_audit_files(
         stitle = parsed.get("series_title") or ""
         f_year = parsed.get("year")
         f_iss = parsed.get("issue_number")
-        vol_info = marvel_resolve_volume(stitle, year=f_year, issue_number=f_iss) if stitle else {}
-        tpb_info = marvel_resolve_tpb(stitle or fn, year=f_year) if (parsed.get("is_tpb") or pages >= 80) else {}
+        vol_info = kb_resolve_volume(stitle, year=f_year, issue_number=f_iss, publisher=pub) if stitle else {}
+        tpb_info = kb_resolve_tpb(stitle or fn, year=f_year, publisher=pub) if (parsed.get("is_tpb") or pages >= 80) else {}
 
         enriched.append({
             "parent_folder": parent_label,
