@@ -1148,14 +1148,15 @@ def enforcer_storage_pane_html() -> str:
 
 
 @mcp.tool(title="Enforcer Storage", meta=STORAGE_PANE_META)
-def enforcer_storage_status(force_refresh: bool = False) -> dict[str, Any]:
+async def enforcer_storage_status(force_refresh: bool = False) -> dict[str, Any]:
     """
     Return disk usage for the 4 Synology NASes, 8 attached WD USB backup drives, and Enforcer C:/D:.
     Uses a 5-minute TTL cache unless force_refresh=True. Also served at `GET /storage` and `GET /api/storage`,
     and renders as an Antigravity side-pane MCP App ("Enforcer Storage").
     """
+    import asyncio
     from storage_monitor import get_storage_snapshot
-    return get_storage_snapshot(force_refresh=force_refresh)
+    return await asyncio.to_thread(get_storage_snapshot, force_refresh=force_refresh)
 
 
 def _capture_desktop_screenshot(save_path: str = r"D:\Temp\enforcer_screen.png") -> dict[str, Any]:
@@ -1247,10 +1248,12 @@ class _AcceptHeaderNormalizer:
             return
 
         if method == "GET" and path == "/api/storage":
+            import asyncio
             from storage_monitor import get_storage_snapshot
             qs = scope.get("query_string", b"").decode("utf-8", errors="ignore")
             force = "refresh=1" in qs or "refresh=true" in qs.lower()
-            payload = json.dumps(get_storage_snapshot(force_refresh=force)).encode("utf-8")
+            snap = await asyncio.to_thread(get_storage_snapshot, force_refresh=force)
+            payload = json.dumps(snap).encode("utf-8")
             await send({
                 "type": "http.response.start",
                 "status": 200,
