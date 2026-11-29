@@ -1123,11 +1123,36 @@ def enforcer_screenshot(save_path: str = r"D:\Temp\enforcer_screen.png") -> dict
     return _capture_desktop_screenshot(save_path=save_path)
 
 
-@mcp.tool()
+STORAGE_PANE_URI = "ui://enforcer/storage-pane.html"
+STORAGE_PANE_META: dict[str, Any] = {
+    "ui": {"resourceUri": STORAGE_PANE_URI},
+    "com.google.antigravity/ui": {
+        "entrypoints": [
+            {"type": "aux_pane", "title": "Enforcer Storage"},
+        ]
+    },
+}
+
+
+@mcp.resource(
+    STORAGE_PANE_URI,
+    name="Enforcer Storage Pane",
+    mime_type="text/html;profile=mcp-app",
+    meta={"ui": {"prefersBorder": False}},
+)
+def enforcer_storage_pane_html() -> str:
+    """Self-contained MCP App HTML for the Antigravity side pane."""
+    pane_path = os.path.join(MCP_ROOT, "storage_pane_app.html")
+    with open(pane_path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+@mcp.tool(title="Enforcer Storage", meta=STORAGE_PANE_META)
 def enforcer_storage_status(force_refresh: bool = False) -> dict[str, Any]:
     """
     Return disk usage for the 4 Synology NASes, 8 attached WD USB backup drives, and Enforcer C:/D:.
-    Uses a 5-minute TTL cache unless force_refresh=True. Also served at `GET /storage` and `GET /api/storage`.
+    Uses a 5-minute TTL cache unless force_refresh=True. Also served at `GET /storage` and `GET /api/storage`,
+    and renders as an Antigravity side-pane MCP App ("Enforcer Storage").
     """
     from storage_monitor import get_storage_snapshot
     return get_storage_snapshot(force_refresh=force_refresh)
