@@ -1123,6 +1123,16 @@ def enforcer_screenshot(save_path: str = r"D:\Temp\enforcer_screen.png") -> dict
     return _capture_desktop_screenshot(save_path=save_path)
 
 
+@mcp.tool()
+def enforcer_storage_status(force_refresh: bool = False) -> dict[str, Any]:
+    """
+    Return disk usage for the 4 Synology NASes, 8 attached WD USB backup drives, and Enforcer C:/D:.
+    Uses a 5-minute TTL cache unless force_refresh=True. Also served at `GET /storage` and `GET /api/storage`.
+    """
+    from storage_monitor import get_storage_snapshot
+    return get_storage_snapshot(force_refresh=force_refresh)
+
+
 def _capture_desktop_screenshot(save_path: str = r"D:\Temp\enforcer_screen.png") -> dict[str, Any]:
     """Capture Enforcer's primary/virtual screen to `save_path` with a timestamp banner using .NET System.Drawing."""
     os.makedirs(os.path.dirname(save_path) or r"D:\Temp", exist_ok=True)
@@ -1185,6 +1195,48 @@ class _AcceptHeaderNormalizer:
 
         path = scope.get("path", "/mcp")
         method = scope.get("method", "POST")
+
+        if method == "GET" and path in ("/storage", "/storage/"):
+            html_path = os.path.join(MCP_ROOT, "storage_dashboard.html")
+            if os.path.exists(html_path):
+                with open(html_path, "rb") as f:
+                    body = f.read()
+                await send({
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"text/html; charset=utf-8"),
+                        (b"cache-control", b"no-store"),
+                        (b"content-length", str(len(body)).encode("ascii")),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": body})
+            else:
+                msg = b"storage_dashboard.html not found"
+                await send({
+                    "type": "http.response.start",
+                    "status": 404,
+                    "headers": [(b"content-type", b"text/plain"), (b"content-length", str(len(msg)).encode("ascii"))],
+                })
+                await send({"type": "http.response.body", "body": msg})
+            return
+
+        if method == "GET" and path == "/api/storage":
+            from storage_monitor import get_storage_snapshot
+            qs = scope.get("query_string", b"").decode("utf-8", errors="ignore")
+            force = "refresh=1" in qs or "refresh=true" in qs.lower()
+            payload = json.dumps(get_storage_snapshot(force_refresh=force)).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json; charset=utf-8"),
+                    (b"cache-control", b"no-store"),
+                    (b"content-length", str(len(payload)).encode("ascii")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": payload})
+            return
 
         if method == "GET" and path == "/screenshot.png":
             res = _capture_desktop_screenshot()

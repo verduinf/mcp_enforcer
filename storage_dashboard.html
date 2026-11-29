@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Enforcer Storage Monitor — 4 NAS + 8 USB + Local</title>
+  <style>
+    :root {
+      --bg: #0b1017;
+      --panel: #131b26;
+      --panel-sub: #101722;
+      --border: #243144;
+      --text: #e6edf6;
+      --muted: #8b9bb4;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #38bdf8;
+      --track: #1f2a3a;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px 22px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+    .brand .sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .kpis {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      align-items: center;
+    }
+    .kpi {
+      display: flex;
+      flex-direction: column;
+    }
+    .kpi .label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .kpi .val {
+      font-size: 15px;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .timer-pill {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--panel-sub);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    button.refresh-btn {
+      background: #1d4ed8;
+      color: #fff;
+      border: 0;
+      border-radius: 8px;
+      padding: 7px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.refresh-btn:hover { background: #2563eb; }
+    button.refresh-btn:disabled { opacity: 0.55; cursor: wait; }
+
+    /* 5 columns x 3 rows grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(210px, 1fr));
+      grid-template-rows: auto auto auto;
+      gap: 12px;
+    }
+
+    @media (max-width: 1280px) {
+      .grid { grid-template-columns: repeat(2, minmax(220px, 1fr)); }
+      .cell-empty { display: none; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 182px;
+    }
+    .card.role-usb {
+      background: var(--panel-sub);
+      min-height: 158px;
+      padding: 10px 13px;
+    }
+    .card.offline {
+      border-color: rgba(239, 68, 68, 0.45);
+      opacity: 0.85;
+    }
+    .cell-empty {
+      border: 1px dashed rgba(36, 49, 68, 0.45);
+      border-radius: 12px;
+      background: transparent;
+      min-height: 158px;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .role-usb .title { font-size: 13px; }
+    .alias {
+      font-size: 11px;
+      color: var(--blue);
+      margin-top: 2px;
+    }
+    .subtitle {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      white-space: nowrap;
+    }
+    .badge.ok { background: rgba(34, 197, 94, 0.14); color: var(--green); }
+    .badge.warn { background: rgba(245, 158, 11, 0.16); color: var(--amber); }
+    .badge.crit { background: rgba(239, 68, 68, 0.18); color: var(--red); }
+    .badge.off { background: rgba(139, 155, 180, 0.15); color: var(--muted); }
+
+    .gauge-wrap {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 10px 0 8px;
+    }
+    .gauge-svg {
+      width: 92px;
+      height: 54px;
+      flex-shrink: 0;
+    }
+    .role-usb .gauge-svg {
+      width: 82px;
+      height: 48px;
+    }
+    .gauge-pct {
+      font-size: 15px;
+      font-weight: 700;
+      fill: var(--text);
+      text-anchor: middle;
+    }
+
+    .stats {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+    .stats .free-line {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .stats .used-line {
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .stats .delta-line {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .delta-up { color: var(--amber); }
+    .delta-down { color: var(--green); }
+
+    .card-foot {
+      font-size: 10px;
+      color: var(--muted);
+      border-top: 1px solid rgba(36, 49, 68, 0.6);
+      padding-top: 6px;
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .err-msg {
+      color: var(--red);
+      font-size: 11px;
+      margin-top: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Enforcer Storage Monitor</h1>
+      <div class="sub" id="meta-line">Loading snapshot…</div>
+    </div>
+    <div class="kpis" id="kpi-strip"></div>
+    <div class="controls">
+      <div class="timer-pill" id="countdown">Next: 05:00</div>
+      <button class="refresh-btn" id="refresh-btn" onclick="loadStorage(true)">Refresh Now</button>
+    </div>
+  </header>
+
+  <main class="grid" id="grid"></main>
+
+  <script>
+    const REFRESH_SECONDS = 300;
+    let remainingSec = REFRESH_SECONDS;
+    let timerId = null;
+
+    function fmtSize(bytes) {
+      if (!bytes || bytes <= 0) return "0 GiB";
+      const gib = bytes / (1024 ** 3);
+      if (gib >= 1024) {
+        return `${(gib / 1024).toFixed(2)} TiB`;
+      }
+      return `${gib.toFixed(1)} GiB`;
+    }
+
+    function fmtDelta(deltaBytes) {
+      if (deltaBytes === null || deltaBytes === undefined) return "24h: —";
+      const sign = deltaBytes >= 0 ? "+" : "-";
+      const absGib = Math.abs(deltaBytes) / (1024 ** 3);
+      const cls = deltaBytes > 0 ? "delta-up" : (deltaBytes < 0 ? "delta-down" : "");
+      return `<span class="${cls}">24h: ${sign}${absGib.toFixed(1)} GiB</span>`;
+    }
+
+    function colorForPct(pct) {
+      if (pct >= 88) return { stroke: "#ef4444", badge: "crit", label: "CRITICAL" };
+      if (pct >= 75) return { stroke: "#f59e0b", badge: "warn", label: "WATCH" };
+      return { stroke: "#22c55e", badge: "ok", label: "HEALTHY" };
+    }
+
+    function renderArcGauge(pct, strokeColor) {
+      // Semi-circle radius 36, center (46, 46), circumference of half-circle = pi * 36 = 113.1
+      const r = 36;
+      const halfCirc = Math.PI * r;
+      const clamped = Math.max(0, Math.min(100, pct));
+      const dash = (clamped / 100) * halfCirc;
+      return `
+        <svg class="gauge-svg" viewBox="0 0 92 54">
+          <path d="M 10 46 A 36 36 0 0 1 82 46"
+                fill="none" stroke="var(--track)" stroke-width="8" stroke-linecap="round" />
+          <path d="M 10 46 A 36 36 0 0 1 82 46"
+                fill="none" stroke="${strokeColor}" stroke-width="8" stroke-linecap="round"
+                stroke-dasharray="${dash.toFixed(1)} ${halfCirc.toFixed(1)}" />
+          <text x="46" y="44" class="gauge-pct">${pct.toFixed(0)}%</text>
+        </svg>
+      `;
+    }
+
+    function renderCard(item) {
+      const online = item.status === "online";
+      const style = `grid-column: ${item.column}; grid-row: ${item.row};`;
+      const roleClass = `role-${item.role}`;
+
+      if (!online) {
+        return `
+          <section class="card ${roleClass} offline" style="${style}">
+            <div>
+              <div class="card-head">
+                <div>
+                  <div class="title">${item.title}</div>
+                  <div class="alias">${item.alias}</div>
+                  <div class="subtitle">${item.subtitle}</div>
+                </div>
+                <span class="badge off">OFFLINE</span>
+              </div>
+              <div class="err-msg">${item.error || "Unreachable"}</div>
+            </div>
+            <div class="card-foot">
+              <span>${item.path}</span>
+              <span>—</span>
+            </div>
+          </section>
+        `;
+      }
+
+      const c = colorForPct(item.percent_used);
+      return `
+        <section class="card ${roleClass}" style="${style}">
+          <div class="card-head">
+            <div>
+              <div class="title">${item.title}</div>
+              <div class="alias">${item.alias}</div>
+              <div class="subtitle">${item.subtitle}</div>
+            </div>
+            <span class="badge ${c.badge}">${c.label}</span>
+          </div>
+
+          <div class="gauge-wrap">
+            ${renderArcGauge(item.percent_used, c.stroke)}
+            <div class="stats">
+              <div class="free-line">${fmtSize(item.free_bytes)} free</div>
+              <div class="used-line">${fmtSize(item.used_bytes)} / ${fmtSize(item.total_bytes)}</div>
+              <div class="delta-line">${fmtDelta(item.delta_24h_bytes)}</div>
+            </div>
+          </div>
+
+          <div class="card-foot">
+            <span>${item.path}</span>
+            <span>${item.percent_used.toFixed(1)}% used</span>
+          </div>
+        </section>
+      `;
+    }
+
+    function renderDashboard(data) {
+      const s = data.summary;
+      document.getElementById("meta-line").textContent =
+        `Updated ${data.generated_at_iso} (${data.from_cache ? "cached " + data.cache_age_seconds + "s ago" : "fresh probe"})`;
+
+      document.getElementById("kpi-strip").innerHTML = `
+        <div class="kpi">
+          <span class="label">NAS Pool (${s.nas.count_online}/${s.nas.count_total})</span>
+          <span class="val">${fmtSize(s.nas.free_bytes)} free / ${fmtSize(s.nas.total_bytes)}</span>
+        </div>
+        <div class="kpi">
+          <span class="label">USB Backup (${s.usb.count_online}/${s.usb.count_total})</span>
+          <span class="val">${fmtSize(s.usb.free_bytes)} free / ${fmtSize(s.usb.total_bytes)}</span>
+        </div>
+        <div class="kpi">
+          <span class="label">Enforcer Local</span>
+          <span class="val">${fmtSize(s.local.free_bytes)} free / ${fmtSize(s.local.total_bytes)}</span>
+        </div>
+        <div class="kpi">
+          <span class="label">Hotspots (≥88%)</span>
+          <span class="val" style="color:${s.hotspots > 0 ? 'var(--red)' : 'var(--green)'}">${s.hotspots}</span>
+        </div>
+      `;
+
+      const cardsHtml = data.items.map(renderCard).join("");
+      const emptyCell = `<div class="cell-empty" style="grid-column: 5; grid-row: 3;"></div>`;
+      document.getElementById("grid").innerHTML = cardsHtml + emptyCell;
+
+      remainingSec = data.next_refresh_seconds ?? REFRESH_SECONDS;
+    }
+
+    async function loadStorage(force = false) {
+      const btn = document.getElementById("refresh-btn");
+      btn.disabled = true;
+      try {
+        const url = force ? "/api/storage?refresh=1" : "/api/storage";
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        renderDashboard(data);
+      } catch (err) {
+        document.getElementById("meta-line").textContent = `Error loading storage: ${err.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function startTicker() {
+      if (timerId) clearInterval(timerId);
+      timerId = setInterval(() => {
+        remainingSec = Math.max(0, remainingSec - 1);
+        const mm = String(Math.floor(remainingSec / 60)).padStart(2, "0");
+        const ss = String(remainingSec % 60).padStart(2, "0");
+        document.getElementById("countdown").textContent = `Next: ${mm}:${ss}`;
+        if (remainingSec === 0) {
+          loadStorage(true);
+        }
+      }, 1000);
+    }
+
+    loadStorage(false);
+    startTicker();
+  </script>
+</body>
+</html>
