@@ -677,9 +677,21 @@ def enforcer_system_power(action: str = "sleep", delay_seconds: int = 60) -> dic
     - action="abort": Cancel a scheduled shutdown or restart.
     """
     if action == "sleep":
-        cmd = "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)"
-        res = subprocess.run(["powershell.exe", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
-        return {"action": "sleep", "returncode": res.returncode, "stdout": res.stdout.strip(), "stderr": res.stderr.strip()}
+        delay = max(1, min(int(delay_seconds), 10)) if delay_seconds != 60 else 2
+        cmd = (
+            f"Start-Sleep -Seconds {delay}; "
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "[System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)"
+        )
+        creation = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-Command", cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creation,
+        )
+        return {"action": "sleep", "status": "scheduled", "delay_seconds": delay, "pid": proc.pid}
 
     elif action == "shutdown":
         res = subprocess.run(["shutdown.exe", "/s", "/t", str(delay_seconds), "/c", "Shutdown requested remotely from Aether via FastMCP"], capture_output=True, text=True)
