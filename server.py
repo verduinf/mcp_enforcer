@@ -678,7 +678,17 @@ def enforcer_system_power(action: str = "sleep", delay_seconds: int = 60) -> dic
     """
     if action == "sleep":
         delay = max(1, min(int(delay_seconds), 10)) if delay_seconds != 60 else 2
-        cmd = f"import ctypes, time; time.sleep({delay}); ctypes.windll.powrprof.SetSuspendState(0, 1, 0)"
+        cmd = (
+            f"import ctypes, time; from ctypes import wintypes; time.sleep({delay}); "
+            "LUID=type('LUID',(ctypes.Structure,),{'_fields_':[('LowPart',wintypes.DWORD),('HighPart',wintypes.LONG)]}); "
+            "LA=type('LA',(ctypes.Structure,),{'_fields_':[('Luid',LUID),('Attributes',wintypes.DWORD)]}); "
+            "TP=type('TP',(ctypes.Structure,),{'_fields_':[('PrivilegeCount',wintypes.DWORD),('Privileges',LA*1)]}); "
+            "a=ctypes.WinDLL('advapi32',use_last_error=True); k=ctypes.WinDLL('kernel32',use_last_error=True); "
+            "h=wintypes.HANDLE(); a.OpenProcessToken(k.GetCurrentProcess(),0x28,ctypes.byref(h)); "
+            "l=LUID(); a.LookupPrivilegeValueW(None,'SeShutdownPrivilege',ctypes.byref(l)); "
+            "tp=TP(1,(LA*1)(LA(l,2))); a.AdjustTokenPrivileges(h,False,ctypes.byref(tp),0,None,None); k.CloseHandle(h); "
+            "ctypes.windll.powrprof.SetSuspendState(0,1,0)"
+        )
         creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.Popen(
             [sys.executable, "-c", cmd],
