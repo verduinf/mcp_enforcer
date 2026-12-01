@@ -678,14 +678,10 @@ def enforcer_system_power(action: str = "sleep", delay_seconds: int = 60) -> dic
     """
     if action == "sleep":
         delay = max(1, min(int(delay_seconds), 10)) if delay_seconds != 60 else 2
-        cmd = (
-            f"Start-Sleep -Seconds {delay}; "
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "[System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)"
-        )
-        creation = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        cmd = f"import ctypes, time; time.sleep({delay}); ctypes.windll.powrprof.SetSuspendState(0, 1, 0)"
+        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-Command", cmd],
+            [sys.executable, "-c", cmd],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
