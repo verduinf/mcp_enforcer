@@ -19,15 +19,6 @@ if errorlevel 1 (
 )
 
 echo [3/3] Verifying HTTPS :8765 health...
-"D:\Dev\marvel_rag\.venv\Scripts\python.exe" -c "import json,ssl,sys,time,urllib.request; ctx=ssl._create_unverified_context(); data=json.dumps({'jsonrpc':'2.0','id':1,'method':'tools/list','params':{}}).encode(); deadline=time.time()+15; ok=False
-while time.time()<deadline:
-    try:
-        req=urllib.request.Request('https://127.0.0.1:8765/mcp',data=data,headers={'Content-Type':'application/json'})
-        with urllib.request.urlopen(req,context=ctx,timeout=3) as r:
-            if r.status==200 and 'result' in json.loads(r.read().decode()):
-                ok=True; break
-    except Exception:
-        time.sleep(1)
-print('[OK] Enforcer MCP Server is ONLINE on :8765 (supervised).' if ok else '[WARN] Server did not respond within 15s. Check D:\\Share\\mcp_enforcer_logs\\'); sys.exit(0 if ok else 1)"
+"D:\Dev\marvel_rag\.venv\Scripts\python.exe" "D:\Dev\mcp_enforcer\verify_mcp.py"
 
 timeout /t 4 /nobreak >nul
