@@ -20,8 +20,9 @@ PYTHONW_EXE = r"D:\Dev\marvel_rag\.venv\Scripts\pythonw.exe"
 SUPERVISOR_PY = BASE_DIR / "supervisor.py"
 
 PROBE_URL = "https://127.0.0.1:8765/mcp"
-PROBE_TIMEOUT_SEC = 10
+PROBE_TIMEOUT_SEC = 25
 RETRY_DELAY_SEC = 5
+MAX_PROBE_ATTEMPTS = 3
 
 
 def log(msg: str) -> None:
@@ -126,20 +127,18 @@ def main() -> int:
         HALTED_FILE.unlink(missing_ok=True)
         log("server.py updated since halt; cleared supervisor.halted.")
 
-    ok, detail = probe_mcp()
-    if ok:
-        if "--verbose" in sys.argv:
-            print("OK")
-        return 0
+    details: list[str] = []
+    for attempt in range(MAX_PROBE_ATTEMPTS):
+        ok, detail = probe_mcp()
+        if ok:
+            if "--verbose" in sys.argv:
+                print("OK" if attempt == 0 else f"OK (after retry {attempt})")
+            return 0
+        details.append(detail)
+        if attempt + 1 < MAX_PROBE_ATTEMPTS:
+            time.sleep(RETRY_DELAY_SEC)
 
-    time.sleep(RETRY_DELAY_SEC)
-    ok2, detail2 = probe_mcp()
-    if ok2:
-        if "--verbose" in sys.argv:
-            print("OK (after retry)")
-        return 0
-
-    log(f"Probe failed twice ({detail} | {detail2}); recovering :8765...")
+    log(f"Probe failed {MAX_PROBE_ATTEMPTS}x ({' | '.join(details)}); recovering :8765...")
     kill_port_8765()
     time.sleep(1)
 

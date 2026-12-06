@@ -290,11 +290,33 @@ def _ensure_kb_cache(publisher: str = "marvel") -> dict[str, Any]:
     return cache
 
 
+def _path_exists_fast(path: str, timeout: float = 2.0) -> bool | None:
+    """Check os.path.exists with a bounded timeout so sleeping NAS shares never stall enforcer_ping."""
+    result: list[bool] = []
+
+    def _probe() -> None:
+        try:
+            result.append(os.path.exists(path))
+        except OSError:
+            result.append(False)
+
+    t = threading.Thread(target=_probe, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        return None
+    return result[0] if result else False
+
+
 @mcp.tool()
-def enforcer_ping() -> dict[str, Any]:
+def enforcer_ping(warm_cache: bool = False) -> dict[str, Any]:
     """Health check returning Enforcer host status, hot-reload watch paths, and mounted database availability."""
-    marvel_cache = _ensure_kb_cache("marvel")
-    dc_cache = _ensure_kb_cache("dc")
+    if warm_cache:
+        marvel_cache = _ensure_kb_cache("marvel")
+        dc_cache = _ensure_kb_cache("dc")
+    else:
+        marvel_cache = _KB_CACHES["marvel"]
+        dc_cache = _KB_CACHES["dc"]
     return {
         "status": "online",
         "host": "Enforcer (192.168.178.36)",
@@ -310,8 +332,10 @@ def enforcer_ping() -> dict[str, Any]:
         "vectors_exists": os.path.exists(VECTORS_PATH),
         "dc_kb_exists": os.path.exists(DC_KB_DB_PATH),
         "dc_vectors_exists": os.path.exists(DC_VECTORS_PATH),
-        "comics_db_exists": os.path.exists(COMICS_DB_PATH),
-        "staging_root_exists": os.path.exists(STAGING_ROOT),
+        "comics_db_exists": _path_exists_fast(COMICS_DB_PATH),
+        "staging_root_exists": _path_exists_fast(STAGING_ROOT),
+        "marvel_kb_loaded": bool(marvel_cache["loaded"]),
+        "dc_kb_loaded": bool(dc_cache["loaded"]),
         "cached_volume_keys": len(marvel_cache["volumes_by_title"]),
         "cached_reprint_editions": len(marvel_cache["reprints_by_title"]),
         "dc_cached_volume_keys": len(dc_cache["volumes_by_title"]),
