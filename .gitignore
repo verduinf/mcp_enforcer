@@ -12,3 +12,4 @@ venv/
 .env
 *.db
 app_ui/node_modules/
+logs/

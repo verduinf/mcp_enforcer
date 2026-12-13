@@ -42,6 +42,19 @@ def build_magic_packet(mac: str) -> bytes:
     return b"\xff" * 6 + bytes.fromhex(cleaned) * 16
 
 
+def _get_lan_ips(prefix: str = "192.168.178.") -> list[str]:
+    """Return local IPv4 addresses matching the LAN subnet prefix."""
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip.startswith(prefix) and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
 def send_wol(
     target_key: str,
     broadcast_ips: tuple[str, ...] = ("192.168.178.255", "255.255.255.255"),
@@ -53,14 +66,19 @@ def send_wol(
 
     info = NAS_TARGETS[target_key]
     packet = build_magic_packet(info["mac"])
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        for bcast in broadcast_ips:
-            sock.sendto(packet, (bcast, port))
+    lan_ips = _get_lan_ips()
+    bind_ips = lan_ips if lan_ips else ["0.0.0.0"]
+    for bind_ip in bind_ips:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.bind((bind_ip, 0))
+            for bcast in broadcast_ips:
+                sock.sendto(packet, (bcast, port))
 
     return {
         "key": target_key,
         **info,
+        "bind_ips": bind_ips,
         "broadcast_ips": list(broadcast_ips),
         "port": port,
     }
