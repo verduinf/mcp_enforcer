@@ -979,7 +979,7 @@ def kb_hybrid_search(query: str, top_k: int = 5, publisher: str = "marvel") -> d
     paths = _KB_PATHS[pub]
     if cache["rag_instance"] is None:
         if pub == "dc":
-            from src.dc_rag import DCRAG  # type: ignore
+            from src.dc_rag import MarvelRAG as DCRAG  # type: ignore
             cache["rag_instance"] = DCRAG(db_path=paths["db"], vectors_path=paths["vectors"])
         else:
             from src.marvel_rag import MarvelRAG  # type: ignore
