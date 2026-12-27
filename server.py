@@ -948,29 +948,30 @@ def _watchdog_loop() -> None:
     global _LAST_NIGHTLY_SLEEP_DATE, _ONE_SHOT_SLEEP_OVERRIDE
     while True:
         try:
-            if _is_one_shot_sleep_due():
-                scheduled = f"{_ONE_SHOT_SLEEP_OVERRIDE['hour']:02d}:{_ONE_SHOT_SLEEP_OVERRIDE['minute']:02d}"
-                _ONE_SHOT_SLEEP_OVERRIDE = None  # auto-consume before sleeping
-                logger.info(
-                    "[Watchdog] One-shot sleep override reached (%s). Switching to Balanced and suspending Enforcer.",
-                    scheduled,
-                )
-                _ensure_powerplan(_BALANCED_PLAN_GUID, "one-shot sleep override")
-                _trigger_system_sleep(delay_seconds=2)
-                time.sleep(_WATCHDOG_POLL_SECONDS)
-                continue
-
-            curfew_date = _get_curfew_date_if_due()
-            if curfew_date is not None:
-                _LAST_NIGHTLY_SLEEP_DATE = curfew_date
-                logger.info(
-                    "[Watchdog] Nightly sleep curfew reached (%s). Switching to Balanced and suspending Enforcer.",
-                    curfew_date,
-                )
-                _ensure_powerplan(_BALANCED_PLAN_GUID, "nightly curfew sleep")
-                _trigger_system_sleep(delay_seconds=2)
-                time.sleep(_WATCHDOG_POLL_SECONDS)
-                continue
+            if _ONE_SHOT_SLEEP_OVERRIDE is not None:
+                if _is_one_shot_sleep_due():
+                    scheduled = f"{_ONE_SHOT_SLEEP_OVERRIDE['hour']:02d}:{_ONE_SHOT_SLEEP_OVERRIDE['minute']:02d}"
+                    _ONE_SHOT_SLEEP_OVERRIDE = None  # blanks immediately on execution
+                    logger.info(
+                        "[Watchdog] One-shot sleep override reached (%s). Switching to Balanced and suspending Enforcer.",
+                        scheduled,
+                    )
+                    _ensure_powerplan(_BALANCED_PLAN_GUID, "one-shot sleep override")
+                    _trigger_system_sleep(delay_seconds=2)
+                    time.sleep(_WATCHDOG_POLL_SECONDS)
+                    continue
+            else:
+                curfew_date = _get_curfew_date_if_due()
+                if curfew_date is not None:
+                    _LAST_NIGHTLY_SLEEP_DATE = curfew_date
+                    logger.info(
+                        "[Watchdog] Nightly sleep curfew reached (%s). Switching to Balanced and suspending Enforcer.",
+                        curfew_date,
+                    )
+                    _ensure_powerplan(_BALANCED_PLAN_GUID, "nightly curfew sleep")
+                    _trigger_system_sleep(delay_seconds=2)
+                    time.sleep(_WATCHDOG_POLL_SECONDS)
+                    continue
 
             idle = time.time() - _LAST_ACTIVITY_TIME
             if idle < _KEEP_AWAKE_SECONDS or _has_active_robocopy():
