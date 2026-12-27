@@ -388,6 +388,7 @@ def enforcer_git_sync(repo: str = "all") -> dict[str, Any]:
 
 _LAST_ACTIVITY_TIME = time.time()
 _LAST_NIGHTLY_SLEEP_DATE: str | None = None
+_ONE_SHOT_SLEEP_OVERRIDE: dict[str, int] | None = None
 _WATCHDOG_POLL_SECONDS = 60
 _WATCHDOG_CONFIG: dict[str, Any] = {
     "enabled": False,
@@ -803,8 +804,67 @@ def enforcer_watchdog_config(
             "nightly_sleep_time": f"{_WATCHDOG_CONFIG['nightly_sleep_hour']:02d}:{_WATCHDOG_CONFIG['nightly_sleep_minute']:02d}",
             "nightly_sleep_window_minutes": _WATCHDOG_CONFIG["nightly_sleep_window_minutes"],
             "last_nightly_sleep_date": _LAST_NIGHTLY_SLEEP_DATE,
+            "one_shot_sleep_time": (
+                f"{_ONE_SHOT_SLEEP_OVERRIDE['hour']:02d}:{_ONE_SHOT_SLEEP_OVERRIDE['minute']:02d}"
+                if _ONE_SHOT_SLEEP_OVERRIDE
+                else None
+            ),
         },
         "seconds_since_last_activity": idle_seconds_current,
+    }
+
+
+@mcp.tool()
+def enforcer_sleep_override_once(time_hhmm: str = "", clear: bool = False) -> dict[str, Any]:
+    """
+    Arm a one-shot sleep override at `time_hhmm` (24-hour 'HH:MM', e.g. '22:15').
+    Fires once within the configured window, switches to Balanced, suspends Enforcer,
+    and auto-clears itself while leaving the recurring 02:00 curfew unchanged.
+    Pass `clear=True` (or `time_hhmm='clear'`) to disarm, or omit both to inspect.
+    """
+    global _ONE_SHOT_SLEEP_OVERRIDE
+    nightly_str = f"{_WATCHDOG_CONFIG['nightly_sleep_hour']:02d}:{_WATCHDOG_CONFIG['nightly_sleep_minute']:02d}"
+    raw = (time_hhmm or "").strip()
+
+    if clear or raw.lower() in ("none", "clear", "off"):
+        _ONE_SHOT_SLEEP_OVERRIDE = None
+        return {
+            "status": "cleared",
+            "one_shot_sleep_time": None,
+            "nightly_sleep_time": nightly_str,
+        }
+
+    if not raw:
+        current = (
+            f"{_ONE_SHOT_SLEEP_OVERRIDE['hour']:02d}:{_ONE_SHOT_SLEEP_OVERRIDE['minute']:02d}"
+            if _ONE_SHOT_SLEEP_OVERRIDE
+            else None
+        )
+        return {
+            "one_shot_sleep_time": current,
+            "nightly_sleep_time": nightly_str,
+        }
+
+    m = re.match(r"^(\d{1,2}):(\d{2})$", raw)
+    if not m:
+        return {"error": f"Invalid time '{time_hhmm}'. Expected 24-hour 'HH:MM' (e.g. '22:15')."}
+
+    hour, minute = int(m.group(1)), int(m.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return {"error": f"Invalid time '{time_hhmm}'. Hour must be 0-23 and minute 0-59."}
+
+    window_m = max(1, int(_WATCHDOG_CONFIG.get("nightly_sleep_window_minutes", 5)))
+    _ONE_SHOT_SLEEP_OVERRIDE = {
+        "hour": hour,
+        "minute": minute,
+        "window_minutes": window_m,
+    }
+    return {
+        "status": "armed",
+        "one_shot_sleep_time": f"{hour:02d}:{minute:02d}",
+        "window_minutes": window_m,
+        "nightly_sleep_time": nightly_str,
+        "note": "Fires once and auto-clears; recurring nightly curfew remains unchanged.",
     }
 
 
@@ -852,6 +912,17 @@ def _ensure_powerplan(target_guid: str, reason: str = "") -> None:
         pass
 
 
+def _is_one_shot_sleep_due(now: datetime.datetime | None = None) -> bool:
+    """Return True if a one-shot sleep override is armed and within its trigger window."""
+    if _ONE_SHOT_SLEEP_OVERRIDE is None:
+        return False
+    now = now or datetime.datetime.now()
+    start_mins = _ONE_SHOT_SLEEP_OVERRIDE["hour"] * 60 + _ONE_SHOT_SLEEP_OVERRIDE["minute"]
+    now_mins = now.hour * 60 + now.minute
+    window_m = max(1, int(_ONE_SHOT_SLEEP_OVERRIDE.get("window_minutes", 5)))
+    return ((now_mins - start_mins) % 1440) < window_m
+
+
 def _get_curfew_date_if_due(now: datetime.datetime | None = None) -> str | None:
     """Return the curfew date string (YYYY-MM-DD) if nightly sleep is due and not yet triggered today."""
     if not _WATCHDOG_CONFIG.get("nightly_sleep_enabled", True):
@@ -874,9 +945,21 @@ def _get_curfew_date_if_due(now: datetime.datetime | None = None) -> str | None:
 
 
 def _watchdog_loop() -> None:
-    global _LAST_NIGHTLY_SLEEP_DATE
+    global _LAST_NIGHTLY_SLEEP_DATE, _ONE_SHOT_SLEEP_OVERRIDE
     while True:
         try:
+            if _is_one_shot_sleep_due():
+                scheduled = f"{_ONE_SHOT_SLEEP_OVERRIDE['hour']:02d}:{_ONE_SHOT_SLEEP_OVERRIDE['minute']:02d}"
+                _ONE_SHOT_SLEEP_OVERRIDE = None  # auto-consume before sleeping
+                logger.info(
+                    "[Watchdog] One-shot sleep override reached (%s). Switching to Balanced and suspending Enforcer.",
+                    scheduled,
+                )
+                _ensure_powerplan(_BALANCED_PLAN_GUID, "one-shot sleep override")
+                _trigger_system_sleep(delay_seconds=2)
+                time.sleep(_WATCHDOG_POLL_SECONDS)
+                continue
+
             curfew_date = _get_curfew_date_if_due()
             if curfew_date is not None:
                 _LAST_NIGHTLY_SLEEP_DATE = curfew_date
