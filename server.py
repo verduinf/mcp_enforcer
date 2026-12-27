@@ -1776,6 +1776,7 @@ def main() -> None:
         reload_includes=["*.py"],
         ssl_certfile=cert_file if use_tls else None,
         ssl_keyfile=key_file if use_tls else None,
+        timeout_graceful_shutdown=3,
         log_level="info",
     )
 

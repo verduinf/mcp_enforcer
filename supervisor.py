@@ -29,6 +29,7 @@ UVICORN_ARGS = [
     "--reload-dir", r"D:\Dev\marvel_rag\src",
     "--ssl-certfile", r"D:\Dev\mcp_enforcer\certs\enforcer.crt",
     "--ssl-keyfile", r"D:\Dev\mcp_enforcer\certs\enforcer.key",
+    "--timeout-graceful-shutdown", "3",
 ]
 
 RAPID_UPTIME_THRESHOLD_SEC = 60.0
