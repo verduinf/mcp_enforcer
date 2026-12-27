@@ -55,4 +55,13 @@ Exposes **Enforcer's** local Marvel Knowledge Base (`marvel_kb.db` + `vectors.f1
 - **`enforcer_batch_audit_files(subfolder="Marvel", limit=50, offset=0, filter_substring="", exclude_omnibus_epic=True)`** — Zero-API-cost batch enrichment: walks `S:\Agile Comic Tracker\<subfolder>`, computes `.cbz` TOC page counts, runs `act-tracker`'s `parser.py` + `scrub_release_groups()`, and attaches `marvel_kb.db` volumes, `reprint_of_json` TPB contents, and `comics.db` runs for Clio on **Aether** (running on Google AI Pro).
 - **`enforcer_sql_query(database="marvel_kb", sql_query="SELECT ...")`** — Executes read-only `SELECT` queries against Enforcer's `marvel_kb.db` or `comics.db`.
 - **`enforcer_git_sync(repo="all")`** — Pulls latest commits from `origin/main` on Enforcer so Uvicorn `--reload` hot-reloads any `.py` changes.
+- **`enforcer_watchdog_config(...)`** — Inspects or updates in-memory watchdog/curfew settings (`nightly_sleep_enabled`, `nightly_sleep_hour`, `nightly_sleep_minute`, `nightly_sleep_window_minutes`).
+- **`enforcer_sleep_override_once(time_str=None, clear=False)`** — Arms, inspects, or clears a one-shot sleep override (e.g. `"22:30"`, 5-minute window) that supersedes the `02:00` curfew for one night.
+
+---
+
+## 4. Sleep Timer & Nightly Curfew
+
+- **Default Nightly Curfew (`02:00`, window `02:00–02:05`)**: Polled every 60 seconds by `_watchdog_loop()` in `server.py`. Fires once per day (`_LAST_NIGHTLY_SLEEP_DATE` prevents double-sleep if Enforcer is woken during the window), regardless of MCP or `robocopy.exe` activity. Switches Windows to Balanced (`Gebalanceerd`) before calling `SetSuspendState(0, 1, 0)`. Inspect or adjust in memory via `enforcer_watchdog_config` (`nightly_sleep_enabled`, `nightly_sleep_hour`, `nightly_sleep_minute`, `nightly_sleep_window_minutes`).
+- **One-Shot Override (`enforcer_sleep_override_once`)**: `enforcer_sleep_override_once("22:30")` arms a one-time sleep timer (5-minute window). While armed, it supersedes `02:00` (so setting e.g. `"03:30"` will not be interrupted at `02:00`). As soon as it fires, it blanks itself (`None`), so all future nights automatically return to `02:00`. Call `enforcer_sleep_override_once(clear=True)` to cancel it, or call with no args (or `enforcer_watchdog_config`) to inspect it.
 
