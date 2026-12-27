@@ -387,11 +387,17 @@ def enforcer_git_sync(repo: str = "all") -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 
 _LAST_ACTIVITY_TIME = time.time()
+_LAST_NIGHTLY_SLEEP_DATE: str | None = None
+_WATCHDOG_POLL_SECONDS = 60
 _WATCHDOG_CONFIG: dict[str, Any] = {
     "enabled": False,
     "idle_timeout_seconds": 900,  # 15 minutes default
     "sleep_plan_guid": "",
     "sleep_plan_name": "",
+    "nightly_sleep_enabled": True,
+    "nightly_sleep_hour": 2,
+    "nightly_sleep_minute": 0,
+    "nightly_sleep_window_minutes": 5,
 }
 
 
@@ -691,6 +697,31 @@ def enforcer_powerplan(action: str = "list", plan: str = "") -> dict[str, Any]:
     return {"error": f"Unknown action '{action}'. Use 'list' or 'set'."}
 
 
+def _trigger_system_sleep(delay_seconds: int = 2) -> int:
+    """Spawn a detached subprocess that suspends Windows after `delay_seconds` and return its PID."""
+    delay = max(1, int(delay_seconds))
+    cmd = (
+        f"import ctypes, time; from ctypes import wintypes; time.sleep({delay}); "
+        "LUID=type('LUID',(ctypes.Structure,),{'_fields_':[('LowPart',wintypes.DWORD),('HighPart',wintypes.LONG)]}); "
+        "LA=type('LA',(ctypes.Structure,),{'_fields_':[('Luid',LUID),('Attributes',wintypes.DWORD)]}); "
+        "TP=type('TP',(ctypes.Structure,),{'_fields_':[('PrivilegeCount',wintypes.DWORD),('Privileges',LA*1)]}); "
+        "a=ctypes.WinDLL('advapi32',use_last_error=True); k=ctypes.WinDLL('kernel32',use_last_error=True); "
+        "h=wintypes.HANDLE(); a.OpenProcessToken(k.GetCurrentProcess(),0x28,ctypes.byref(h)); "
+        "l=LUID(); a.LookupPrivilegeValueW(None,'SeShutdownPrivilege',ctypes.byref(l)); "
+        "tp=TP(1,(LA*1)(LA(l,2))); a.AdjustTokenPrivileges(h,False,ctypes.byref(tp),0,None,None); k.CloseHandle(h); "
+        "ctypes.windll.powrprof.SetSuspendState(0,1,0)"
+    )
+    creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", cmd],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=creation,
+    )
+    return proc.pid
+
+
 @mcp.tool()
 def enforcer_system_power(action: str = "sleep", delay_seconds: int = 60) -> dict[str, Any]:
     """
@@ -702,26 +733,8 @@ def enforcer_system_power(action: str = "sleep", delay_seconds: int = 60) -> dic
     """
     if action == "sleep":
         delay = max(1, min(int(delay_seconds), 10)) if delay_seconds != 60 else 2
-        cmd = (
-            f"import ctypes, time; from ctypes import wintypes; time.sleep({delay}); "
-            "LUID=type('LUID',(ctypes.Structure,),{'_fields_':[('LowPart',wintypes.DWORD),('HighPart',wintypes.LONG)]}); "
-            "LA=type('LA',(ctypes.Structure,),{'_fields_':[('Luid',LUID),('Attributes',wintypes.DWORD)]}); "
-            "TP=type('TP',(ctypes.Structure,),{'_fields_':[('PrivilegeCount',wintypes.DWORD),('Privileges',LA*1)]}); "
-            "a=ctypes.WinDLL('advapi32',use_last_error=True); k=ctypes.WinDLL('kernel32',use_last_error=True); "
-            "h=wintypes.HANDLE(); a.OpenProcessToken(k.GetCurrentProcess(),0x28,ctypes.byref(h)); "
-            "l=LUID(); a.LookupPrivilegeValueW(None,'SeShutdownPrivilege',ctypes.byref(l)); "
-            "tp=TP(1,(LA*1)(LA(l,2))); a.AdjustTokenPrivileges(h,False,ctypes.byref(tp),0,None,None); k.CloseHandle(h); "
-            "ctypes.windll.powrprof.SetSuspendState(0,1,0)"
-        )
-        creation = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.Popen(
-            [sys.executable, "-c", cmd],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=creation,
-        )
-        return {"action": "sleep", "status": "scheduled", "delay_seconds": delay, "pid": proc.pid}
+        pid = _trigger_system_sleep(delay)
+        return {"action": "sleep", "status": "scheduled", "delay_seconds": delay, "pid": pid}
 
     elif action == "shutdown":
         res = subprocess.run(["shutdown.exe", "/s", "/t", str(delay_seconds), "/c", "Shutdown requested remotely from Aether via FastMCP"], capture_output=True, text=True)
@@ -743,9 +756,13 @@ def enforcer_watchdog_config(
     enabled: bool | None = None,
     idle_minutes: int | None = None,
     sleep_plan: str | None = None,
+    nightly_sleep_enabled: bool | None = None,
+    nightly_sleep_hour: int | None = None,
+    nightly_sleep_minute: int | None = None,
+    nightly_sleep_window_minutes: int | None = None,
 ) -> dict[str, Any]:
     """
-    Configure or inspect the Enforcer MCP inactivity watchdog.
+    Configure or inspect the Enforcer MCP inactivity watchdog and nightly sleep curfew.
     When enabled, switches to `sleep_plan` if no FastMCP requests arrive for `idle_minutes`.
     """
     global _WATCHDOG_CONFIG
@@ -753,6 +770,14 @@ def enforcer_watchdog_config(
         _WATCHDOG_CONFIG["enabled"] = enabled
     if idle_minutes is not None and idle_minutes > 0:
         _WATCHDOG_CONFIG["idle_timeout_seconds"] = idle_minutes * 60
+    if nightly_sleep_enabled is not None:
+        _WATCHDOG_CONFIG["nightly_sleep_enabled"] = nightly_sleep_enabled
+    if nightly_sleep_hour is not None and 0 <= nightly_sleep_hour <= 23:
+        _WATCHDOG_CONFIG["nightly_sleep_hour"] = nightly_sleep_hour
+    if nightly_sleep_minute is not None and 0 <= nightly_sleep_minute <= 59:
+        _WATCHDOG_CONFIG["nightly_sleep_minute"] = nightly_sleep_minute
+    if nightly_sleep_window_minutes is not None and 1 <= nightly_sleep_window_minutes <= 60:
+        _WATCHDOG_CONFIG["nightly_sleep_window_minutes"] = nightly_sleep_window_minutes
     if sleep_plan is not None:
         plans = _get_powerplans()
         target = None
@@ -774,6 +799,10 @@ def enforcer_watchdog_config(
             "idle_timeout_minutes": _WATCHDOG_CONFIG["idle_timeout_seconds"] / 60,
             "sleep_plan_name": _WATCHDOG_CONFIG["sleep_plan_name"],
             "sleep_plan_guid": _WATCHDOG_CONFIG["sleep_plan_guid"],
+            "nightly_sleep_enabled": _WATCHDOG_CONFIG["nightly_sleep_enabled"],
+            "nightly_sleep_time": f"{_WATCHDOG_CONFIG['nightly_sleep_hour']:02d}:{_WATCHDOG_CONFIG['nightly_sleep_minute']:02d}",
+            "nightly_sleep_window_minutes": _WATCHDOG_CONFIG["nightly_sleep_window_minutes"],
+            "last_nightly_sleep_date": _LAST_NIGHTLY_SLEEP_DATE,
         },
         "seconds_since_last_activity": idle_seconds_current,
     }
@@ -823,9 +852,43 @@ def _ensure_powerplan(target_guid: str, reason: str = "") -> None:
         pass
 
 
+def _get_curfew_date_if_due(now: datetime.datetime | None = None) -> str | None:
+    """Return the curfew date string (YYYY-MM-DD) if nightly sleep is due and not yet triggered today."""
+    if not _WATCHDOG_CONFIG.get("nightly_sleep_enabled", True):
+        return None
+    now = now or datetime.datetime.now()
+    target_h = int(_WATCHDOG_CONFIG.get("nightly_sleep_hour", 2))
+    target_m = int(_WATCHDOG_CONFIG.get("nightly_sleep_minute", 0))
+    window_m = max(1, int(_WATCHDOG_CONFIG.get("nightly_sleep_window_minutes", 5)))
+
+    start_mins = target_h * 60 + target_m
+    now_mins = now.hour * 60 + now.minute
+    elapsed = (now_mins - start_mins) % 1440
+    if elapsed >= window_m:
+        return None
+
+    curfew_date = (now - datetime.timedelta(minutes=elapsed)).date().isoformat()
+    if _LAST_NIGHTLY_SLEEP_DATE == curfew_date:
+        return None
+    return curfew_date
+
+
 def _watchdog_loop() -> None:
+    global _LAST_NIGHTLY_SLEEP_DATE
     while True:
         try:
+            curfew_date = _get_curfew_date_if_due()
+            if curfew_date is not None:
+                _LAST_NIGHTLY_SLEEP_DATE = curfew_date
+                logger.info(
+                    "[Watchdog] Nightly sleep curfew reached (%s). Switching to Balanced and suspending Enforcer.",
+                    curfew_date,
+                )
+                _ensure_powerplan(_BALANCED_PLAN_GUID, "nightly curfew sleep")
+                _trigger_system_sleep(delay_seconds=2)
+                time.sleep(_WATCHDOG_POLL_SECONDS)
+                continue
+
             idle = time.time() - _LAST_ACTIVITY_TIME
             if idle < _KEEP_AWAKE_SECONDS or _has_active_robocopy():
                 _ensure_powerplan(_PERF_PLAN_GUID, "active MCP/robocopy keep-awake")
@@ -833,7 +896,7 @@ def _watchdog_loop() -> None:
                 idle_guid = _WATCHDOG_CONFIG.get("sleep_plan_guid") or _BALANCED_PLAN_GUID
                 _ensure_powerplan(idle_guid, f"idle {idle:.0f}s >= {_KEEP_AWAKE_SECONDS}s")
 
-            time.sleep(30)
+            time.sleep(_WATCHDOG_POLL_SECONDS)
             if not _WATCHDOG_CONFIG.get("enabled"):
                 continue
             timeout = _WATCHDOG_CONFIG.get("idle_timeout_seconds", 900)
